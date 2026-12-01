@@ -423,6 +423,7 @@ var Motor = (function () {
           // la bodega es función propia de la titular.
           if (t.efecto !== 'AUS' && t.efecto !== 'CIE' && t.efecto !== 'BOD') delCargo = e;
           if (a.act === 'AUS' && t.efecto !== 'AUS' && t.efecto !== 'CIE') return; // quien está ausente no asiste a la reunión
+          if (a.act === 'CIE') return; // un feriado o cierre prevalece sobre licencias, permisos y actividades de ese día
           a.act = t.efecto;
           a.evento = e;
           a.etiqueta = e.obs || e.tipo;
@@ -660,6 +661,8 @@ var Motor = (function () {
           // Vespertino per cápita (no PRAPS): siempre se pide reemplazo, porque la atención hasta las 20:00 se mide (IAAPS).
           var vespPC = seccionDe(ix, [o.nombre, dup], wd, h) === 'Vespertino';
           crudas.push({ nivel: 'roja', clave: 'sin|' + o.nombre, texto: visible(ix, st, o.nombre) + ' (' + (P.box[o.nombre] || 'box') + ') queda sin TONS' + (causa ? ' (' + causa + ')' : ''), forzar: forzar, vespPC: vespPC, sab: wd === 5,
+                        jornada: completo && st[dup].act === 'AUS' && !(st[dup].evento && TIPOS[st[dup].evento.tipo] && TIPOS[st[dup].evento.tipo].devuelveCon),
+                        progDup: completo ? horasProg[dup] : 0,
                         sugerencia: sugB, h: h, fin: fin, apoyo: P.apoyo.length > 0, accion: 'bloqueo', cargo: 'TONS',
                         ausente: dup && ausH[dup] && ausH[dup][h] ? dup : '', sugBloqueo: sugB, sugReemplazo: sugR, nombres: [o.nombre, dup],
                         afectado: visible(ix, st, o.nombre), box: P.box[o.nombre] || '', causa: causa, apoyoTxt: apoyoTxt });
@@ -727,8 +730,14 @@ var Motor = (function () {
       var ini = HORAS_VESPERTINO[0], fin = HORAS_VESPERTINO[HORAS_VESPERTINO.length - 1] + 1;
       return durDe(lista.filter(function (c) { return c.h >= ini && c.h < fin; })) >= fin - ini - 1e-9;
     };
+    // La TONS falta toda su jornada y su odontóloga/o queda sin TONS en todo ese horario (por ejemplo, el viernes de
+    // 08:00 a 12:00): se pide reemplazo aunque sean menos de 5 horas.
+    var jornadaSinCubrir = function (lista) {
+      var j = lista.filter(function (c) { return c.jornada && c.ausente; })[0];
+      return !!j && j.progDup > 0 && durDe(lista.filter(function (c) { return c.ausente === j.ausente; })) >= j.progDup - 1e-9;
+    };
     var alcanza = function (lista) {
-      return durDe(lista) >= HORAS_REEMPLAZO - 1e-9 || vespertino(lista) || lista.some(function (c) { return c.forzar || c.vespPC; });
+      return durDe(lista) >= HORAS_REEMPLAZO - 1e-9 || vespertino(lista) || jornadaSinCubrir(lista) || lista.some(function (c) { return c.forzar || c.vespPC; });
     };
     Object.keys(grupos).forEach(function (g) {
       if (alcanza(grupos[g])) return;
