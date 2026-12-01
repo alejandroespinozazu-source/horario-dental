@@ -732,15 +732,49 @@ var Motor = (function () {
     };
     // La TONS falta toda su jornada y su odontóloga/o queda sin TONS en todo ese horario (por ejemplo, el viernes de
     // 08:00 a 12:00): se pide reemplazo aunque sean menos de 5 horas.
-    var jornadaSinCubrir = function (lista) {
-      var j = lista.filter(function (c) { return c.jornada && c.ausente; })[0];
-      return !!j && j.progDup > 0 && durDe(lista.filter(function (c) { return c.ausente === j.ausente; })) >= j.progDup - 1e-9;
+    // También cuando la TONS falta toda la jornada y deja sin TONS a alguien en la mañana (antes de las 13:00), aunque
+    // sean pocas horas: el reemplazo se pide por su ausencia completa. Si lo que queda sin cubrir es solo la tarde, se
+    // bloquea o aliviana la agenda.
+    // La TONS ausente falta toda su jornada por licencia, feriado legal, permiso o capacitación.
+    var faltaJornada = function (n) {
+      if (!ausenteTodo(n)) return false;
+      return porHora.every(function (P) {
+        var a = P.st[n];
+        if (P.cerrado || !a || a.base === 'FUE' || a.base === 'COL') return true;
+        return a.act === 'AUS' && !(a.evento && TIPOS[a.evento.tipo] && TIPOS[a.evento.tipo].devuelveCon);
+      });
     };
-    var alcanza = function (lista) {
-      return durDe(lista) >= HORAS_REEMPLAZO - 1e-9 || vespertino(lista) || jornadaSinCubrir(lista) || lista.some(function (c) { return c.forzar || c.vespPC; });
+    var jornadaSinCubrir = function (lista, n) {
+      if (!n || !faltaJornada(n) || !(horasProg[n] > 0)) return false;
+      var suyas = lista.filter(function (c) { return c.ausente === n; });
+      return durDe(suyas) >= horasProg[n] - 1e-9 || suyas.some(function (c) { return c.h < 13; });
     };
+    var ausenteDe = function (g) { return g.indexOf('TONS|') === 0 ? g.slice(5) : ''; };
+    var alcanza = function (lista, n) {
+      return durDe(lista) >= HORAS_REEMPLAZO - 1e-9 || vespertino(lista) || jornadaSinCubrir(lista, n) || lista.some(function (c) { return c.forzar || c.vespPC; });
+    };
+    // Una sola TONS de reemplazo puede cubrir, en otro box, las horas en que falta otra TONS (por una reunión o una
+    // ausencia corta), si en esas horas está libre: se suman los períodos y, si alcanzan, se pide un solo reemplazo.
+    var ausentesDia = ix.tonsTodas.map(function (t) { return t.nombre; }).filter(function (n) { return faltaJornada(n) || (ausH[n] && Object.keys(ausH[n]).length); });
+    Object.keys(grupos).forEach(function (gA) {
+      var A = ausenteDe(gA);
+      if (!A || !grupos[gA].length || alcanza(grupos[gA], A)) return;
+      ausentesDia.forEach(function (Y) {
+        if (Y === A || !grupos[gA].length) return;
+        var libre = function (c) {
+          var P = porHora.filter(function (x) { return x.h === c.h; })[0];
+          return P && P.st[Y] && P.st[Y].act === 'AUS' && !(usadas[Y] && usadas[Y][c.h]);
+        };
+        var mover = grupos[gA].filter(libre);
+        if (!mover.length) return;
+        var gY = 'TONS|' + Y, prueba = (grupos[gY] || []).concat(mover.map(function (c) { return Object.assign({}, c, { ausente: Y }); }));
+        if (!alcanza(prueba, Y)) return;
+        grupos[gA] = grupos[gA].filter(function (c) { return mover.indexOf(c) < 0; });
+        mover.forEach(function (c) { (usadas[Y] = usadas[Y] || {})[c.h] = true; c.absorbida = true; c.ausente = Y; sumar(gY, c); });
+      });
+    });
     Object.keys(grupos).forEach(function (g) {
-      if (alcanza(grupos[g])) return;
+      if (alcanza(grupos[g], ausenteDe(g))) return;
       grupos[g].forEach(function (c) { if (c.absorbida) { c.absorbida = false; c.ausente = ''; c.grupoR = ''; } });
       grupos[g] = grupos[g].filter(function (c) { return c.grupoR; });
     });
@@ -748,7 +782,7 @@ var Motor = (function () {
     Object.keys(grupos).forEach(function (g) {
       // Se pide reemplazo con 5 horas o más, cuando falta en todo el turno vespertino,
       // o cuando quien falta avisó que no devolverá las horas.
-      var pide = alcanza(grupos[g]);
+      var pide = alcanza(grupos[g], ausenteDe(g));
       var turnoVesp = pide && durDe(grupos[g]) < HORAS_REEMPLAZO - 1e-9 && !grupos[g].some(function (c) { return c.forzar; }) &&
         (vespertino(grupos[g]) || grupos[g].some(function (c) { return c.vespPC; }));
       grupos[g].forEach(function (c) {
