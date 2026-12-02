@@ -746,8 +746,9 @@ var Motor = (function () {
     };
     var jornadaSinCubrir = function (lista, n) {
       if (!n || !faltaJornada(n) || !(horasProg[n] > 0)) return false;
-      var suyas = lista.filter(function (c) { return c.ausente === n; });
-      return durDe(suyas) >= horasProg[n] - 1e-9 || suyas.some(function (c) { return c.h < 13; });
+      // Solo cuentan los horarios que deja sin TONS su propia ausencia, no los que cubriría en apoyo a otro box.
+      var suyas = lista.filter(function (c) { return c.ausente === n && !c.absorbida; });
+      return suyas.length > 0 && (durDe(suyas) >= horasProg[n] - 1e-9 || suyas.some(function (c) { return c.h < 13; }));
     };
     var ausenteDe = function (g) { return g.indexOf('TONS|') === 0 ? g.slice(5) : ''; };
     var alcanza = function (lista, n) {
@@ -1125,7 +1126,7 @@ var Motor = (function () {
             if (a.accion !== 'reemplazo' && a.accion !== 'bloqueo') return; // las horas administrativas de la TONS no se solicitan
             if (a.accion === 'reemplazo') {
               var k = a.grupoR || a.clave;
-              var tramo = { box: a.box, afectado: a.afectado, rango: a.rango, desde: a.desde, hasta: a.hasta, absorbida: a.absorbida };
+              var tramo = { box: a.box, afectado: a.afectado, rango: a.rango, desde: a.desde, hasta: a.hasta, absorbida: a.absorbida, causa: a.causa, nombres: a.nombres };
               if (!vistos[k]) {
                 vistos[k] = { fecha: f, dia: D.dia, cargo: a.cargo, box: '', afectado: '', tons: a.tons, causa: '', ausente: a.ausente,
                               rangos: [], tramos: [], horas: 0, apoyoTxt: a.apoyoTxt, nivel: a.nivel,
@@ -1155,10 +1156,16 @@ var Motor = (function () {
       r.tramos.forEach(function (t) {
         var u = unidos[unidos.length - 1];
         if (u && u.box === t.box && u.hasta === t.desde) { u.hasta = t.hasta; u.rango = rango(u.desde, u.hasta); }
-        else unidos.push({ box: t.box, afectado: t.afectado, desde: t.desde, hasta: t.hasta, rango: t.rango, absorbida: t.absorbida });
+        else unidos.push({ box: t.box, afectado: t.afectado, desde: t.desde, hasta: t.hasta, rango: t.rango, absorbida: t.absorbida, causa: t.causa });
       });
       r.tramos = unidos;
       r.rangos = unidos.filter(function (t) { return !t.absorbida; }).map(function (t) { return t.rango; });
+      // Reemplazo que solo cubre en apoyo a otros boxes (su propio box no queda sin TONS ese día).
+      if (!r.rangos.length && unidos.length) {
+        var t0 = r.tramos[0];
+        r.soloApoyo = true; r.box = t0.box; r.afectado = t0.afectado; r.causa = t0.causa || '';
+        r.rangos = unidos.map(function (t) { return t.rango; });
+      }
     });
     return { desde: desde, hasta: hasta, reemplazos: reemplazos, bloqueos: bloqueos };
   }
